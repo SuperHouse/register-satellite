@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "register-satellite"
+version = "0.1.0"
+description = "Shared code for SuperHouse Register satellite devices: the Register API client and operator login"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+requires-python = ">=3.10"
+authors = [{ name = "Jonathan Oxer" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Framework :: Django",
+    "Intended Audience :: Developers",
+]
+dependencies = [
+    "requests>=2.28",
+]
+
+[project.optional-dependencies]
+django = ["Django>=4.2"]
+dev = ["Django>=4.2", "pytest>=7.0", "pytest-django>=4.5"]
+
+[project.urls]
+Homepage = "https://github.com/SuperHouse/register-satellite"
+Issues = "https://github.com/SuperHouse/register-satellite/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/register_satellite"]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "tests.settings"
+pythonpath = ["src", "."]
