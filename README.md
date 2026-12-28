@@ -110,6 +110,12 @@ The `xattr` line keeps the venv out of Dropbox (see the `CLAUDE.md` of the folde
 
 ## History
 
+Version 0.1.1 (2026-12-28): a login no longer logs out the user's other browsers. The
+backend set the cached password at every login, and `set_password()` makes a new hash even for
+the same password; Django's session auth hash comes from the password hash, so every other
+session of the user ended (found on OpenTorch: the kiosk and a computer logged each other out).
+Now the password is set only when it has changed.
+
 Version 0.1.0 (2026-12-18) is the Register code of testomatic-ui (`core/register_client.py`,
 `core/auth_backends.py`, `OperatorProfile`, `core/avatar.py` and the `operator_avatar` context
 processor), moved here when OpenTorch became the second satellite. Differences from that code:

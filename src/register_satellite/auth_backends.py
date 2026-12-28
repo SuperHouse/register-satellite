@@ -40,7 +40,12 @@ class RegisterAuthBackend(ModelBackend):
         user.email = email
         user.first_name = profile_data.get('full_name') or ''   # for user.get_full_name()
         user.is_staff = True        # Register refuses a user who is not staff
-        user.set_password(password)
+        # Only when the password has changed: set_password() makes a new hash (a new salt) even
+        # for the same password, and Django's session auth hash comes from the password hash,
+        # so every other login of this user (another browser, the device's kiosk) was logged
+        # out at its next request (OpenTorch, 2026-12-28).
+        if not user.check_password(password):
+            user.set_password(password)
         user.save()
         OperatorProfile.objects.update_or_create(
             user=user,

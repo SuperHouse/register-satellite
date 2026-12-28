@@ -37,6 +37,17 @@ def test_success_refreshes_the_cached_password(_):
     assert user.check_password('new-password') and not user.check_password('old-password')
 
 
+@patch(VERIFY, return_value=PROFILE)
+def test_a_second_login_keeps_the_other_logins(_):
+    """The same password again must not change the password hash: Django's session auth hash
+    comes from it, so a new hash logs out the user's other browsers."""
+    first = login()
+    hash_before, session_hash_before = first.password, first.get_session_auth_hash()
+    second = login()
+    assert second.password == hash_before
+    assert second.get_session_auth_hash() == session_hash_before
+
+
 @pytest.mark.parametrize('error', [REJECTED, RegisterAPIError('User is not a staff member', status_code=403)])
 def test_rejection_returns_none(error):
     with patch(VERIFY, side_effect=error):
