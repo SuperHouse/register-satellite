@@ -18,13 +18,13 @@ own project, on top of `RegisterClient.get()` and `post()`.
 From a tag on GitHub:
 
 ```sh
-pip install "register-satellite[django] @ git+https://github.com/SuperHouse/register-satellite@v0.1.0"
+pip install "register-satellite[django] @ git+https://github.com/SuperHouse/register-satellite@v0.1.2"
 ```
 
 In `requirements.txt`:
 
 ```text
-register-satellite[django] @ git+https://github.com/SuperHouse/register-satellite@v0.1.0
+register-satellite[django] @ git+https://github.com/SuperHouse/register-satellite@v0.1.2
 ```
 
 Leave out `[django]` if you use only the client.
@@ -45,7 +45,8 @@ client.post('reflow/sessions/', data={'data': json_text}, files={'log_file': ope
 - Every 2xx status is a success. Any other status raises `RegisterAPIError` with
   `status_code` and Register's `message`.
 - When Register cannot be reached (a network error, a timeout, or no URL or key),
-  `RegisterAPIError.status_code` is `None`. No request is sent without a URL and a key.
+  `RegisterAPIError.status_code` is `None`. `register_unavailable` is `True` then, and for a 5xx.
+  `device_key_refused` is `True` when Register refused the device's own API key. No request is sent without a URL and a key.
 - `verify_operator(email, password)` checks an operator's login (`POST auth/verify/`) and
   returns the operator's profile. 401: wrong email or password. 403: not staff.
 - In a Django project, `RegisterClient.from_settings()` reads `REGISTER_API_URL` and
@@ -63,7 +64,7 @@ INSTALLED_APPS = [
 
 AUTHENTICATION_BACKENDS = [
     'register_satellite.auth_backends.RegisterAuthBackend',
-    'django.contrib.auth.backends.ModelBackend',
+    'register_satellite.auth_backends.LocalAccountBackend',     # not Django's ModelBackend, see below
 ]
 
 TEMPLATES[0]['OPTIONS']['context_processors'] += [
@@ -79,9 +80,16 @@ Then run `python manage.py migrate`.
 - **Login:** `RegisterAuthBackend` sends the operator's email and password to Register. When
   Register accepts them, the backend makes or updates the local user (staff, with the full name)
   and its `OperatorProfile`, and keeps a hash of the password. When Register rejects them, the
-  login fails. When Register cannot be reached, the backend checks the password against the
+  login fails. When Register cannot be reached, or has an error of its own (5xx), the backend checks the password against the
   hash from the last login through Register. So an operator who logged in once can log in
   offline, and a changed password works offline after the next login through Register.
+- **Local accounts:** `LocalAccountBackend` accepts accounts made with `createsuperuser`, with or
+  without Register. Do not use Django's `ModelBackend` in its place: Django tries the next backend
+  after a rejection, and `ModelBackend` accepts the cached password. Do not give a local account
+  the email of a Register user: after one login through Register it is a Register account.
+- **Login error text:** when Register refused the device's API key, had an error, or could not be
+  reached, the backend sets `request.register_login_error`. Show it on the login page in place of
+  "wrong password".
 - **`OperatorProfile`:** `user` (`user.operator_profile`), `register_user_id`, `full_name`,
   `avatar_type` and `synced_dt`. Use `register_user_id` to name the operator in the records
   that the device uploads.
@@ -109,6 +117,12 @@ The `xattr` line keeps the venv out of Dropbox (see the `CLAUDE.md` of the folde
 3. Change the tag in each device's `requirements.txt`.
 
 ## History
+
+Version 0.1.2 (2026-12-30): **security fix.** A login that Register rejected was accepted with the
+cached password, because Django tried `ModelBackend` next. **Each device must change its
+`AUTHENTICATION_BACKENDS`** to use `LocalAccountBackend`; the new version alone does not fix it.
+Also, a 5xx from Register now counts as "cannot be reached", so operators can log in with the
+cached password, and `request.register_login_error` tells the login page why a login failed.
 
 Version 0.1.1 (2026-12-28): a login no longer logs out the user's other browsers. The
 backend set the cached password at every login, and `set_password()` makes a new hash even for

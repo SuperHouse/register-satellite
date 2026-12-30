@@ -14,6 +14,9 @@ PROFILE = {'id': 5, 'email': 'op@example.com', 'full_name': 'Op Erator', 'avatar
 VERIFY = 'register_satellite.client.RegisterClient.verify_operator'
 UNREACHABLE = RegisterAPIError('Could not reach Register: timed out')
 REJECTED = RegisterAPIError('Invalid email or password', status_code=401)
+NOT_STAFF = RegisterAPIError('User is not a staff member', status_code=403)
+KEY_REFUSED = RegisterAPIError('refused', status_code=401, device_key_refused=True)
+SERVER_ERROR = RegisterAPIError('Server Error', status_code=500)
 
 
 def login(password='hunter2', username='op@example.com'):
@@ -86,6 +89,42 @@ def test_unreachable_uses_the_latest_password():
 @patch(VERIFY, return_value=PROFILE)
 def test_django_authenticate_uses_the_backend(_):
     assert authenticate(None, username='op@example.com', password='hunter2').username == 'op@example.com'
+
+
+@pytest.mark.parametrize('error', [REJECTED, NOT_STAFF, KEY_REFUSED])
+def test_no_backend_accepts_the_cached_password_after_a_rejection(error):
+    """Through Django's authenticate(), so with every backend in AUTHENTICATION_BACKENDS."""
+    with patch(VERIFY, return_value=PROFILE):
+        login()
+    with patch(VERIFY, side_effect=error):
+        assert authenticate(None, username='op@example.com', password='hunter2') is None
+
+
+@pytest.mark.parametrize('error', [UNREACHABLE, SERVER_ERROR, RegisterAPIError('Bad Gateway', status_code=502)])
+def test_cached_password_works_when_register_is_unavailable(error):
+    with patch(VERIFY, return_value=PROFILE):
+        login()
+    with patch(VERIFY, side_effect=error):
+        assert authenticate(None, username='op@example.com', password='hunter2') is not None
+        assert authenticate(None, username='op@example.com', password='totally-wrong') is None
+
+
+@pytest.mark.parametrize('error', [REJECTED, KEY_REFUSED, UNREACHABLE, SERVER_ERROR])
+def test_local_account_works_whatever_register_says(error):
+    get_user_model().objects.create_superuser('localadmin', password='local-password')
+    with patch(VERIFY, side_effect=error):
+        assert authenticate(None, username='localadmin', password='local-password') is not None
+
+
+@pytest.mark.parametrize('error, text', [
+    (REJECTED, None), (NOT_STAFF, None), (KEY_REFUSED, 'API key'), (UNREACHABLE, 'could not reach Register'),
+    (SERVER_ERROR, 'HTTP 500')])
+def test_login_error_text_for_the_login_page(error, text):
+    request = RequestFactory().post('/')
+    with patch(VERIFY, side_effect=error):
+        assert authenticate(request, username='op@example.com', password='hunter2') is None
+    message = getattr(request, 'register_login_error', None)
+    assert message is None if text is None else text in message
 
 
 def test_empty_login_is_not_sent_to_register():

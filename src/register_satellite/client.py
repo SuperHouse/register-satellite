@@ -16,13 +16,20 @@ REQUEST_TIMEOUT_SECONDS = 10
 class RegisterAPIError(Exception):
     """Any failure to talk to Register. status_code is None when Register could not be reached
     (a network error, a timeout, or settings that are not configured), and the HTTP status when
-    Register answered with an error. RegisterAuthBackend depends on this difference: it falls
-    back to the local password only when Register could not be reached."""
+    Register answered with an error. device_key_refused is True when Register refused this
+    device's own API key, not an operator's login."""
 
-    def __init__(self, message, status_code=None):
+    def __init__(self, message, status_code=None, device_key_refused=False):
         super().__init__(message)
         self.message = message
         self.status_code = status_code
+        self.device_key_refused = device_key_refused
+
+    @property
+    def register_unavailable(self):
+        """True when Register did not check anything: it could not be reached, or it had an error
+        of its own (5xx). Only then may a login use the locally cached password."""
+        return self.status_code is None or self.status_code >= 500
 
 
 class RegisterClient:
@@ -63,10 +70,16 @@ class RegisterClient:
         except requests.RequestException as exc:
             raise RegisterAPIError(f'Could not reach Register: {exc}') from exc
         if not 200 <= response.status_code < 300:
-            message = response.text
             try:
-                message = response.json().get('message', message)
+                message = response.json().get('message')
             except (ValueError, AttributeError):
-                pass
-            raise RegisterAPIError(message, status_code=response.status_code)
+                message = None
+            # A 401 from an endpoint itself (auth/verify/: wrong email or password) has a
+            # 'message'. Without one, it is from the API key check before the endpoint.
+            device_key_refused = response.status_code == 401 and message is None
+            if device_key_refused:
+                message = "Register refused this device's API key"
+            elif message is None:
+                message = response.text
+            raise RegisterAPIError(message, status_code=response.status_code, device_key_refused=device_key_refused)
         return response

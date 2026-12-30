@@ -17,8 +17,10 @@ satellite; PhotoBox will be the third. Jon decided to break it out then, and not
   `RegisterClient.get()` and `post()`. Before you add something general, such as an upload queue
   with retries, check that two devices need it in the same form.
 - **The login rule is security code.** Register decides whenever it can be reached. The local
-  password hash is used only when `RegisterAPIError.status_code` is `None`, never after Register
-  rejects a login. `tests/test_auth.py` holds this rule; keep those tests.
+  password hash is used only when Register did not check the login
+  (`RegisterAPIError.register_unavailable`: not reachable, or a 5xx; Jon, 2026-12-30), never after
+  Register rejects a login. This needs `LocalAccountBackend` as the second backend, not Django's
+  `ModelBackend`. `tests/test_auth.py` holds this rule, through `authenticate()`; keep those tests.
 - **Devices install it from a git tag** (README, "Release"). A change reaches a device only after a
   new tag and a change of the tag in that device's `requirements.txt`.
 - **The model is in use on devices.** A change to `OperatorProfile` needs a migration, and the

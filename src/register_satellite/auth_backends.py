@@ -3,19 +3,38 @@
 """Operator login through Register, with a locally cached password hash, so that the device
 keeps working when Register cannot be reached. Register decides whenever it can be reached: when
 it rejects a login (wrong password, or not staff), the cached password is never used. Only when
-Register cannot be reached at all (RegisterAPIError.status_code is None) is the local password
-checked.
+Register did not check the login (RegisterAPIError.register_unavailable: it cannot be reached, or
+it has an error of its own, 5xx) is the local password checked.
+
+Use both backends. Django tries the next one after a rejection, so with Django's own ModelBackend
+in second place, the cached password is accepted after Register has rejected the login.
 
     AUTHENTICATION_BACKENDS = [
         'register_satellite.auth_backends.RegisterAuthBackend',
-        'django.contrib.auth.backends.ModelBackend',
+        'register_satellite.auth_backends.LocalAccountBackend',
     ]
+
+When a login fails for a reason that is not the operator's fault, the backend sets
+request.register_login_error to a text that the login page can show.
 """
 from django.contrib.auth import get_user_model
 from django.contrib.auth.backends import ModelBackend
 
 from .client import RegisterAPIError, RegisterClient
 from .models import OperatorProfile
+
+KEY_REFUSED_MESSAGE = (
+    "Register refused this device's API key, so your login could not be checked. Your email and password "
+    "may be correct. Ask an administrator to check the device's API key and that Register allows its IP address."
+)
+REGISTER_ERROR_MESSAGE = (
+    'Register had an error (HTTP {status_code}), so it could not check your login. Until this is fixed, you can '
+    'log in only if you have logged in on this device before, with the password that you used then.'
+)
+UNREACHABLE_MESSAGE = (
+    'This device could not reach Register. Until it can, you can log in only if you have logged in on this '
+    'device before, with the password that you used then.'
+)
 
 
 class RegisterAuthBackend(ModelBackend):
@@ -28,10 +47,24 @@ class RegisterAuthBackend(ModelBackend):
         try:
             profile_data = RegisterClient.from_settings().verify_operator(username, password)
         except RegisterAPIError as exc:
-            if exc.status_code is None:
+            self._set_login_error(request, exc)
+            if exc.register_unavailable:
                 return self._authenticate_locally(username, password)
             return None     # Register rejected the login: never fall back to the local password
         return self._sync_local_user(username, profile_data, password)
+
+    @staticmethod
+    def _set_login_error(request, exc):
+        """The login page shows this only if the login fails, so it does no harm when the cached
+        password or a local account is then accepted."""
+        if request is None:
+            return
+        if exc.device_key_refused:
+            request.register_login_error = KEY_REFUSED_MESSAGE
+        elif exc.status_code is None:
+            request.register_login_error = UNREACHABLE_MESSAGE
+        elif exc.status_code not in (401, 403):
+            request.register_login_error = REGISTER_ERROR_MESSAGE.format(status_code=exc.status_code)
 
     def _sync_local_user(self, email, profile_data, password):
         """Makes the local user match Register, including the cached password hash, so that the
@@ -65,3 +98,12 @@ class RegisterAuthBackend(ModelBackend):
         if user.check_password(password) and self.user_can_authenticate(user):
             return user
         return None
+
+
+class LocalAccountBackend(ModelBackend):
+    """Django's own password login, but only for accounts that did not come from Register (made
+    with createsuperuser). An account with an OperatorProfile has a cached password hash, which
+    only RegisterAuthBackend may use."""
+
+    def user_can_authenticate(self, user):
+        return super().user_can_authenticate(user) and not OperatorProfile.objects.filter(user=user).exists()

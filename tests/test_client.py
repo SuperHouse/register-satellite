@@ -110,3 +110,17 @@ def test_from_settings(settings):
     settings.REGISTER_API_URL, settings.REGISTER_API_KEY = 'https://r.example.com/', 'k'
     c = RegisterClient.from_settings()
     assert (c.base_url, c.api_key) == ('https://r.example.com', 'k')
+
+
+@patch('register_satellite.client.requests.post')
+def test_device_key_refused(mock_post, client):
+    """The body that Register's API key check returns, before it looks at the operator."""
+    mock_post.return_value = response(401, json_data={'detail': 'Unauthorized'})
+    with pytest.raises(RegisterAPIError) as e:
+        client.verify_operator('op@example.com', 'hunter2')
+    assert (e.value.status_code, e.value.device_key_refused) == (401, True)
+
+    mock_post.return_value = response(401, json_data={'message': 'Invalid email or password'})
+    with pytest.raises(RegisterAPIError) as e:
+        client.verify_operator('op@example.com', 'wrong')
+    assert not e.value.device_key_refused
